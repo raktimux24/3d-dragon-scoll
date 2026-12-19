@@ -3,6 +3,7 @@ uniform float uHasSkyTex;
 uniform float uTime;
 uniform float uIgnition;
 uniform float uLightning;
+uniform vec3 uLightningDir;
 
 varying vec3 vWorldDir;
 
@@ -65,11 +66,13 @@ void main() {
   float cloudBelly = smoothstep(0.55, -0.15, dir.y);
   col += vec3(0.68, 0.20, 0.03) * fireSpread * cloudBelly * (0.16 + 0.72 * uIgnition) * (0.65 + 0.55 * drift);
 
-  // Synced storm-cloud sheet lightning behind dragon horns (driven by Environment.js controller)
-  vec3 moonDir = normalize(vec3(0.12, 0.36, -0.92));
-  float moonSpot = pow(max(0.0, dot(dir, moonDir)), 3.2);
-  float cloudRidge = 0.55 + 0.45 * drift;
-  col += vec3(0.42, 0.58, 0.86) * uLightning * moonSpot * cloudRidge * 1.15;
+  // Synced dramatic sheet-lightning burst illuminating storm clouds directly around the active bolt strike
+  vec3 boltDir = normalize(uLightningDir);
+  float boltGlow = pow(max(0.0, dot(dir, boltDir)), 2.2);
+  float boltCore = pow(max(0.0, dot(dir, boltDir)), 12.0);
+  float cloudRidge = 0.45 + 0.55 * drift;
+  col += vec3(0.46, 0.66, 1.0) * uLightning * boltGlow * cloudRidge * 1.45;
+  col += vec3(0.85, 0.92, 1.0) * uLightning * boltCore * 1.15;
 
   // Ground abyss dark transition below horizon
   col = mix(vec3(0.035, 0.02, 0.016), col, smoothstep(-0.26, -0.06, dir.y));

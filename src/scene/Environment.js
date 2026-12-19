@@ -481,6 +481,96 @@ function createOceanGeometry(radius = 66, radialSegs = 128, ringSegs = 64) {
 }
 
 /**
+ * Builds a branching jagged forked lightning ribbon BufferGeometry (core + ionized halo)
+ * descending through the storm clouds behind the volcanic mountain silhouettes.
+ */
+function buildLightningBoltGeometry(seed = 1, startX = 0, topY = 26, endY = -1.5, zPos = -38, widthBase = 0.42) {
+  let s = seed * 97.31 + 11.7;
+  const rand = () => {
+    s = (s * 1664525 + 1013904223) % 4294967296;
+    return s / 4294967296;
+  };
+
+  const subdivide = (pts, jitter, passes) => {
+    let cur = pts;
+    let j = jitter;
+    for (let p = 0; p < passes; p++) {
+      const next = [cur[0]];
+      for (let i = 0; i < cur.length - 1; i++) {
+        const a = cur[i];
+        const b = cur[i + 1];
+        const mid = new THREE.Vector3().addVectors(a, b).multiplyScalar(0.5);
+        mid.x += (rand() - 0.5) * j;
+        mid.z += (rand() - 0.5) * j * 0.35;
+        next.push(mid, b);
+      }
+      cur = next;
+      j *= 0.54;
+    }
+    return cur;
+  };
+
+  const mainEnd = new THREE.Vector3(startX + (rand() - 0.5) * 9.0, endY, zPos);
+  const mainSpine = subdivide(
+    [new THREE.Vector3(startX, topY, zPos), mainEnd],
+    9.5,
+    5
+  );
+
+  const segments = [{ pts: mainSpine, w: widthBase, isMain: 1.0 }];
+
+  // 3-4 branching secondary forks splitting organically off mid-cloud & ridge heights
+  const branchCount = 3 + (rand() > 0.5 ? 1 : 0);
+  for (let b = 0; b < branchCount; b++) {
+    const idx = Math.floor((0.18 + b * 0.17 + rand() * 0.08) * (mainSpine.length - 1));
+    const origin = mainSpine[idx].clone();
+    const side = (b % 2 === 0 ? 1 : -1) * (rand() > 0.25 ? 1 : -1);
+    const lenY = (topY - endY) * (0.22 + rand() * 0.24);
+    const tip = new THREE.Vector3(
+      origin.x + side * (4.2 + rand() * 5.8),
+      origin.y - lenY,
+      origin.z + (rand() - 0.5) * 2.5
+    );
+    const forkPts = subdivide([origin, tip], 3.8, 4);
+    segments.push({ pts: forkPts, w: widthBase * (0.42 + rand() * 0.2), isMain: 0.38 });
+  }
+
+  const positions = [];
+  const uvs = [];
+  const aIsMain = [];
+  const indices = [];
+  let vBase = 0;
+
+  for (const seg of segments) {
+    const n = seg.pts.length;
+    for (let i = 0; i < n; i++) {
+      const t = i / (n - 1);
+      const p = seg.pts[i];
+      const halfW = seg.w * (1.0 - t * 0.52);
+      // Camera-oriented XY ribbon facing toward the hero viewer (+Z)
+      positions.push(p.x - halfW, p.y, p.z);
+      positions.push(p.x + halfW, p.y, p.z);
+      uvs.push(0, t);
+      uvs.push(1, t);
+      aIsMain.push(seg.isMain, seg.isMain);
+
+      if (i < n - 1) {
+        const i0 = vBase + i * 2;
+        indices.push(i0, i0 + 1, i0 + 2, i0 + 1, i0 + 3, i0 + 2);
+      }
+    }
+    vBase += n * 2;
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('aIsMain', new THREE.Float32BufferAttribute(aIsMain, 1));
+  geo.setIndex(indices);
+  return geo;
+}
+
+/**
  * Generates a lightweight procedural stormy sky + amber horizon PMREM environment map
  * so obsidian dragon scales, claws, horns, and wet shoreline rock pick up authentic PBR reflections.
  */
@@ -540,12 +630,78 @@ export function createEnvironment(scene) {
     uWaterLevel: { value: WATER_LEVEL },
   };
 
-  // Storm sheet-lightning scheduler (synced across sky dome, mountain crests, ocean glints, and thunder audio)
+  // Storm sheet-lightning & forked bolt scheduler (synced across sky dome, bolts, mountain crests, ocean & thunder)
+  const lightningZones = [
+    { x: -16, topY: 25, endY: 1.5, z: -38, seed: 3.1 },
+    { x: 11, topY: 26, endY: 4.5, z: -40, seed: 7.4 },
+    { x: -4, topY: 24, endY: -1.5, z: -42, seed: 12.8 },
+    { x: 24, topY: 25, endY: 3.2, z: -36, seed: 19.3 },
+  ];
+  const boltMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uIntensity: { value: 0 },
+      uProgress: { value: 1 },
+    },
+    vertexShader: /* glsl */ `
+      attribute float aIsMain;
+      varying vec2 vUv;
+      varying float vIsMain;
+      void main() {
+        vUv = uv;
+        vIsMain = aIsMain;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uIntensity;
+      uniform float uProgress;
+      varying vec2 vUv;
+      varying float vIsMain;
+      void main() {
+        // Vertical descent reveal + crisp electric plasma core wrapped in violet-cyan bloom halo
+        float reveal = smoothstep(uProgress + 0.04, uProgress - 0.14, vUv.y);
+        float d = abs(vUv.x - 0.5) * 2.0;
+        float core = exp(-d * d * 18.0);
+        float halo = exp(-d * d * 3.2);
+        vec3 col = mix(vec3(0.38, 0.58, 1.0), vec3(0.96, 0.99, 1.0), core);
+        float alpha = (core * 1.45 + halo * 0.65) * reveal * uIntensity * mix(0.62, 1.0, vIsMain);
+        if (alpha < 0.01) discard;
+        gl_FragColor = vec4(col * (1.25 + core * 3.1), min(1.0, alpha));
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+  const boltMeshes = lightningZones.map((zone) => {
+    const mesh = new THREE.Mesh(
+      buildLightningBoltGeometry(zone.seed, zone.x, zone.topY, zone.endY, zone.z, 0.78),
+      boltMat
+    );
+    mesh.visible = false;
+    mesh.renderOrder = 1;
+    group.add(mesh);
+    return mesh;
+  });
   const lightning = {
-    cooldown: 6.5,
+    cooldown: 2.2, // First dramatic bolt flashes ~2s after load so visitors see it right away
     timer: -1,
+    activeIdx: 0,
     value: 0,
+    boltDir: new THREE.Vector3(-0.35, 0.34, -0.87).normalize(),
     triggerThunder: false,
+  };
+  const activateLightningStrike = (forcedIdx = -1) => {
+    const idx = forcedIdx >= 0 ? forcedIdx % lightningZones.length : Math.floor(Math.random() * lightningZones.length);
+    lightning.activeIdx = idx;
+    lightning.timer = 0;
+    lightning.triggerThunder = true;
+    const z = lightningZones[idx];
+    lightning.boltDir.set(z.x, 12.0, z.z).normalize();
+    boltMeshes.forEach((m, i) => {
+      m.visible = i === idx;
+    });
   };
 
   // 1. Stormy Volumetric Matte-Painted Sky Dome (`./textures/storm-sky.jpg` + dynamic GLSL glow)
@@ -559,6 +715,7 @@ export function createEnvironment(scene) {
       uTime: { value: 0 },
       uIgnition: { value: 0 },
       uLightning: { value: 0 },
+      uLightningDir: { value: lightning.boltDir.clone() },
     },
     side: THREE.BackSide,
     depthWrite: false,
@@ -575,6 +732,7 @@ export function createEnvironment(scene) {
       uTime: { value: 0 },
       uIgnition: { value: 0 },
       uLightning: { value: 0 },
+      uLightningDir: { value: lightning.boltDir.clone() },
       uWaterLevel: { value: WATER_LEVEL },
       uMoonDir: { value: new THREE.Vector3(3.5, 9.0, -7.5).normalize() },
       uMoonColor: { value: new THREE.Color(0xaac8ef) },
@@ -693,25 +851,35 @@ export function createEnvironment(scene) {
   return {
     group,
     emberCount: embers.count,
+    triggerLightning(idx = -1) {
+      activateLightningStrike(idx);
+    },
     update(time, ignition, pixelRatio, firePos, mouthPos, breathDir, fireTailPos, dt = 0.016) {
-      // Advance organic double-pulse sheet lightning flash cycle
+      // Advance dramatic triple-strobe forked lightning strike cycle
       lightning.triggerThunder = false;
       if (lightning.timer >= 0) {
         lightning.timer += dt;
-        const p1 = Math.exp(-Math.pow((lightning.timer - 0.08) / 0.055, 2.0));
-        const p2 = 0.72 * Math.exp(-Math.pow((lightning.timer - 0.29) / 0.085, 2.0));
-        lightning.value = Math.min(1.0, p1 + p2);
-        if (lightning.timer > 0.65) {
+        const t = lightning.timer;
+        const p1 = Math.exp(-Math.pow((t - 0.07) / 0.048, 2.0));
+        const p2 = 0.85 * Math.exp(-Math.pow((t - 0.24) / 0.062, 2.0));
+        const p3 = 0.52 * Math.exp(-Math.pow((t - 0.44) / 0.095, 2.0));
+        lightning.value = Math.min(1.0, p1 + p2 + p3);
+        boltMat.uniforms.uIntensity.value = lightning.value;
+        boltMat.uniforms.uProgress.value = Math.min(1.0, t / 0.14);
+        if (t > 0.78) {
           lightning.timer = -1;
           lightning.value = 0;
-          lightning.cooldown = 11.5 + Math.random() * 9.5;
+          boltMat.uniforms.uIntensity.value = 0;
+          boltMeshes.forEach((m) => (m.visible = false));
+          // Slightly livelier storm cadence while roaring
+          lightning.cooldown = (5.2 + Math.random() * 5.4) * (1.0 - ignition * 0.24);
         }
       } else {
         lightning.value = 0;
+        boltMat.uniforms.uIntensity.value = 0;
         lightning.cooldown -= dt;
         if (lightning.cooldown <= 0) {
-          lightning.timer = 0;
-          lightning.triggerThunder = true;
+          activateLightningStrike();
         }
       }
 
@@ -723,6 +891,7 @@ export function createEnvironment(scene) {
       skyMat.uniforms.uTime.value = time;
       skyMat.uniforms.uIgnition.value = ignition;
       skyMat.uniforms.uLightning.value = lightning.value;
+      skyMat.uniforms.uLightningDir.value.copy(lightning.boltDir);
 
       cliffMat.emissiveIntensity =
         1.45 + 0.35 * Math.sin(time * 1.9) + ignition * 1.25;
@@ -732,6 +901,7 @@ export function createEnvironment(scene) {
       oceanMat.uniforms.uTime.value = time;
       oceanMat.uniforms.uIgnition.value = ignition;
       oceanMat.uniforms.uLightning.value = lightning.value;
+      oceanMat.uniforms.uLightningDir.value.copy(lightning.boltDir);
       oceanMat.uniforms.uLavaLightIntensity.value = cliffLavaLight.intensity;
       if (firePos) oceanMat.uniforms.uFirePos.value.copy(firePos);
       if (mouthPos) oceanMat.uniforms.uMouthPos.value.copy(mouthPos);

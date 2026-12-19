@@ -395,6 +395,10 @@ window.__IGNIS_DEBUG__ = {
   getAudioState() {
     return audio.getState();
   },
+  triggerLightning(idx = -1) {
+    env.triggerLightning(idx);
+    audio.triggerThunder();
+  },
 };
 
 // ---- Resize Handler ----
@@ -488,7 +492,8 @@ function animate() {
   const flicker = prefersReducedMotion ? 1.0 : 0.94 + 0.06 * Math.sin(elapsed * 21.0);
   bloomPass.strength = (0.24 + roar * 0.44) * flicker;
   underGlow.intensity = 0.58 + roar * 1.15;
-  moonKey.intensity = 2.35 + envFx.lightningValue * 2.65;
+  moonKey.intensity = 2.35 + envFx.lightningValue * 4.25;
+  moonKey.color.setHex(envFx.lightningValue > 0.12 ? 0xd2e4ff : 0xaac8ef);
   projectedFire.copy(fireGlowCenter).project(camera);
   heatHazePass.uniforms.uCenter.value[0] = THREE.MathUtils.clamp(projectedFire.x * 0.5 + 0.5, 0.08, 0.92);
   heatHazePass.uniforms.uCenter.value[1] = THREE.MathUtils.clamp(projectedFire.y * 0.5 + 0.5, 0.08, 0.92);
@@ -499,7 +504,7 @@ function animate() {
   if (orbitMode) {
     controls.update();
   } else {
-    const shakeAmp = prefersReducedMotion ? 0.0 : roar * roar * 0.065;
+    const shakeAmp = prefersReducedMotion ? 0.0 : roar * roar * 0.065 + envFx.lightningValue * 0.032;
     const shakeX = (Math.sin(elapsed * 37.0) + Math.cos(elapsed * 23.4)) * 0.5 * shakeAmp;
     const shakeY = (Math.cos(elapsed * 41.2) + Math.sin(elapsed * 19.8)) * 0.5 * shakeAmp;
 

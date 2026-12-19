@@ -224,10 +224,32 @@ export class FireAudio {
 
   triggerThunder() {
     if (!this.initialized || !this.enabled || !this.ctx || this.ctx.state !== 'running') return;
-    // Schedule realistic speed-of-sound rolling delay after lightning flash
+    // Play sharp distant sky crack immediately, followed by deep rolling cavernous thunder boom
+    this._playThunderCrack();
     if (this.thunderDelay < 0) {
-      this.thunderDelay = 1.0 + Math.random() * 1.1;
+      this.thunderDelay = 0.38 + Math.random() * 0.72;
     }
+  }
+
+  _playThunderCrack() {
+    if (!this.ctx || !this.pinkBuffer || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.pinkBuffer;
+
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1450, now);
+    bp.frequency.exponentialRampToValueAtTime(280, now + 0.42);
+    bp.Q.value = 0.7;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.42, now + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.48);
+
+    src.connect(bp).connect(g).connect(this.masterGain);
+    src.start(now, Math.random() * 2.5, 0.55);
   }
 
   _playThunderBoom() {
@@ -239,17 +261,19 @@ export class FireAudio {
 
     const lp = this.ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(220, now);
-    lp.frequency.exponentialRampToValueAtTime(58, now + 2.6);
+    lp.frequency.setValueAtTime(320, now);
+    lp.frequency.exponentialRampToValueAtTime(52, now + 3.4);
 
+    // Multi-peak rolling echo envelope mimicking mountain caldera reverberation
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(0.68, now + 0.16);
-    g.gain.exponentialRampToValueAtTime(0.24, now + 0.85);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 2.8);
+    g.gain.linearRampToValueAtTime(0.92, now + 0.14);
+    g.gain.exponentialRampToValueAtTime(0.32, now + 0.75);
+    g.gain.linearRampToValueAtTime(0.56, now + 1.25);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 3.6);
 
     src.connect(lp).connect(g).connect(this.masterGain);
-    src.start(now, Math.random() * 2.0, 2.9);
+    src.start(now, Math.random() * 1.5, 3.7);
   }
 
   update(ignition, time, dt = 0.016, cameraY = 0.72) {
