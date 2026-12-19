@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>IGNIS // The Wyrm's Inferno — Interactive 3D WebGL Experience</title>
+    <meta
+      name="description"
+      content="An interactive, cinematic Three.js volcanic fire dragon hero with mouse gaze tracking, scroll-driven GLSL volumetric fire simulation, and Web Audio synthesis."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="scroll-container" class="scroll-container" aria-label="Interactive dragon scroll stage">
+      <div id="canvas-stage" class="canvas-stage">
+        <canvas id="webgl-canvas" aria-label="3D Volcanic Fire Dragon WebGL Scene"></canvas>
+        <div class="vignette-overlay" aria-hidden="true"></div>
+        <div class="hero-readability-mask" aria-hidden="true"></div>
+        <div id="hud-root" class="hud-root"></div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
