@@ -9,7 +9,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 
-import { createEnvironment } from './scene/Environment.js';
+import { createEnvironment, createStormEnvMap } from './scene/Environment.js';
 import { createDragonRig } from './scene/DragonRig.js';
 import { createFireSystem } from './scene/FireSystem.js';
 import { HeatHazeShader } from './shaders/heatHaze.js';
@@ -23,8 +23,35 @@ const canvasStage = document.getElementById('canvas-stage');
 const canvas = document.getElementById('webgl-canvas');
 const hudRoot = document.getElementById('hud-root');
 
-// ---- Renderer ----
-let pixelRatio = Math.min(window.devicePixelRatio, 2);
+const loadingScreen = document.getElementById('loading-screen');
+const loadingBarFill = document.getElementById('loading-bar-fill');
+const loadingPct = document.getElementById('loading-pct');
+const loadingStatus = document.getElementById('loading-status');
+
+function setLoadingProgress(frac, label) {
+  const pct = Math.round(Math.max(0.05, Math.min(1, frac)) * 100);
+  if (loadingBarFill) loadingBarFill.style.width = `${pct}%`;
+  if (loadingPct) loadingPct.textContent = `${pct}%`;
+  if (loadingStatus && label) loadingStatus.textContent = label;
+}
+
+// ---- Quality Presets & Renderer ----
+const QUALITY_PRESETS = {
+  low: { dprCap: 1.0, particleScale: 0.78 },
+  med: { dprCap: 1.5, particleScale: 0.92 },
+  high: { dprCap: 2.0, particleScale: 1.0 },
+};
+let qualityPreset = window.innerWidth < 680 ? 'med' : 'high';
+let autoDpr = true;
+let dprOverride = null;
+
+function computeActiveDpr() {
+  const cap = QUALITY_PRESETS[qualityPreset].dprCap;
+  const target = dprOverride !== null ? Math.min(dprOverride, cap) : cap;
+  return Math.max(0.75, Math.min(window.devicePixelRatio || 1, target));
+}
+
+let pixelRatio = computeActiveDpr();
 const renderer = new THREE.WebGLRenderer({
   canvas,
   antialias: true,
@@ -40,6 +67,7 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 // ---- Scene & Camera ----
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0b0b0e);
+scene.environment = createStormEnvMap(renderer);
 
 const camera = new THREE.PerspectiveCamera(
   44,
@@ -50,8 +78,32 @@ const camera = new THREE.PerspectiveCamera(
 
 const HERO_CAM_POS = new THREE.Vector3(-0.35, 0.72, 12.6);
 const HERO_CAM_TARGET = new THREE.Vector3(-0.12, 0.45, 0.0);
-camera.position.copy(HERO_CAM_POS);
-camera.lookAt(HERO_CAM_TARGET);
+const HERO_ACTIVE_POS = HERO_CAM_POS.clone();
+const HERO_ACTIVE_TARGET = HERO_CAM_TARGET.clone();
+
+function updateResponsiveHeroFraming() {
+  const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+  if (aspect < 0.85) {
+    // Portrait phone: widen FOV & pull back so dragon wings stay framed cleanly above bottom copy
+    camera.fov = 56;
+    HERO_ACTIVE_POS.set(1.2, 1.35, 16.4);
+    HERO_ACTIVE_TARGET.set(1.1, -0.55, 0.2);
+  } else if (aspect < 1.2) {
+    camera.fov = 49;
+    HERO_ACTIVE_POS.set(0.35, 0.95, 14.4);
+    HERO_ACTIVE_TARGET.set(0.35, 0.15, 0.0);
+  } else {
+    camera.fov = 44;
+    HERO_ACTIVE_POS.copy(HERO_CAM_POS);
+    HERO_ACTIVE_TARGET.copy(HERO_CAM_TARGET);
+  }
+  camera.aspect = aspect;
+  camera.updateProjectionMatrix();
+}
+
+updateResponsiveHeroFraming();
+camera.position.copy(HERO_ACTIVE_POS);
+camera.lookAt(HERO_ACTIVE_TARGET);
 
 // 5-waypoint choreographed camera tour positions for 3D Explore Mode
 const CAMERA_WAYPOINTS = [
@@ -135,10 +187,18 @@ const outputPass = new OutputPass();
 composer.addPass(outputPass);
 
 // ---- Scene Modules ----
+setLoadingProgress(0.12, 'Building storm environment...');
 const env = createEnvironment(scene);
 const fire = createFireSystem(scene);
+fire.setParticleScale(QUALITY_PRESETS[qualityPreset].particleScale);
 const audio = new FireAudio();
-const dragon = await createDragonRig(scene);
+const dragon = await createDragonRig(scene, (frac, msg) => {
+  setLoadingProgress(0.18 + frac * 0.74, msg);
+});
+setLoadingProgress(1.0, 'Awakening Ignis...');
+requestAnimationFrame(() => {
+  if (loadingScreen) loadingScreen.classList.add('is-done');
+});
 
 // ---- Interactive State ----
 const mouseTarget = { x: -0.15, y: 0.12 };
@@ -170,6 +230,17 @@ window.addEventListener('pointermove', (e) => {
   mouseTarget.y = -((e.clientY / window.innerHeight) * 2 - 1);
 });
 
+window.addEventListener(
+  'touchmove',
+  (e) => {
+    if (orbitMode || !e.touches || !e.touches[0]) return;
+    const t = e.touches[0];
+    mouseTarget.x = (t.clientX / window.innerWidth) * 2 - 1;
+    mouseTarget.y = -((t.clientY / window.innerHeight) * 2 - 1);
+  },
+  { passive: true }
+);
+
 // ---- Telemetry State ----
 let fpsFrames = 0;
 let fpsAccum = 0;
@@ -188,6 +259,9 @@ function getSnapshot() {
     bloomStrength: bloomPass.strength,
     ignition: currentIgnition,
     scrollProgress: scrollState.progress,
+    qualityPreset,
+    autoDpr,
+    pixelRatio,
     rigStatus: dragon.getStatus(),
     mappedBones: dragon.getMappedBones(),
     rigTelemetry: dragon.getTelemetry(),
@@ -267,6 +341,22 @@ const hud = createHUD(hudRoot, {
     resetCamera();
   },
   onToggleSound: () => audio.toggle(),
+  onSetVolume: (v) => audio.setVolume(v),
+  onSetQualityPreset: (preset) => {
+    if (!QUALITY_PRESETS[preset]) return;
+    qualityPreset = preset;
+    dprOverride = null;
+    fire.setParticleScale(QUALITY_PRESETS[preset].particleScale);
+    handleResize();
+  },
+  onToggleAutoDpr: () => {
+    autoDpr = !autoDpr;
+    if (!autoDpr) {
+      dprOverride = null;
+      handleResize();
+    }
+    return autoDpr;
+  },
   onManualIgnition: (val) => {
     manualIgnition = THREE.MathUtils.clamp(val, 0, 1);
     hud.syncOrbitSlider(manualIgnition);
@@ -311,10 +401,9 @@ window.__IGNIS_DEBUG__ = {
 function handleResize() {
   const w = window.innerWidth;
   const h = window.innerHeight;
-  pixelRatio = Math.min(window.devicePixelRatio, 2);
+  pixelRatio = computeActiveDpr();
 
-  camera.aspect = w / h;
-  camera.updateProjectionMatrix();
+  updateResponsiveHeroFraming();
 
   renderer.setPixelRatio(pixelRatio);
   renderer.setSize(w, h);
@@ -328,9 +417,12 @@ window.addEventListener('resize', handleResize);
 // ---- Main Animation Loop ----
 const clock = new THREE.Clock();
 const mouthPos = new THREE.Vector3();
+const nostrilL = new THREE.Vector3();
+const nostrilR = new THREE.Vector3();
 const breathDir = new THREE.Vector3();
 const fireGlowCenter = new THREE.Vector3();
 const fireTailPos = new THREE.Vector3();
+const projectedFire = new THREE.Vector3();
 
 function animate() {
   requestAnimationFrame(animate);
@@ -349,6 +441,12 @@ function animate() {
     fpsFrames = 0;
     fpsAccum = 0;
     pushFpsSample = true;
+
+    // Gentle auto-adaptive DPR downshift on slower laptops/phones when enabled
+    if (autoDpr && liveFps < 36 && pixelRatio > 1.0) {
+      dprOverride = Math.max(0.85, pixelRatio - 0.25);
+      handleResize();
+    }
   }
 
   // Smooth cursor damping
@@ -372,20 +470,28 @@ function animate() {
   const targetIgnition = manualIgnition !== null ? manualIgnition : scrollState.progress;
   currentIgnition = THREE.MathUtils.lerp(currentIgnition, targetIgnition, Math.min(1, dt * 7.5));
 
-  // Update dragon rig, world-space mouth fire anchor, volumetric fire torrent, and reactive environment
+  // Update dragon rig, world-space mouth & nostril anchors, volumetric fire + impact steam, and reactive environment
   dragon.update(elapsed, dt, mouseSmooth, currentIgnition);
   dragon.getMouthWorldTransform(mouthPos, breathDir, currentIgnition);
-  fire.update(elapsed, mouthPos, breathDir, currentIgnition, pixelRatio);
+  dragon.getNostrilWorldPositions(nostrilL, nostrilR);
+  fire.update(elapsed, mouthPos, breathDir, currentIgnition, pixelRatio, nostrilL, nostrilR);
   fireGlowCenter.copy(mouthPos).addScaledVector(breathDir, 2.5 + currentIgnition * 1.6);
   fireTailPos.copy(mouthPos).addScaledVector(breathDir, 5.8 + currentIgnition * 2.2);
   fireTailPos.y += 0.4;
-  env.update(elapsed, currentIgnition, pixelRatio, fireGlowCenter, mouthPos, breathDir, fireTailPos);
+  const envFx = env.update(elapsed, currentIgnition, pixelRatio, fireGlowCenter, mouthPos, breathDir, fireTailPos, dt);
+  if (envFx.triggerThunder) {
+    audio.triggerThunder();
+  }
 
-  // Dynamic post-processing bloom & heat haze synced directly to roar intensity
+  // Dynamic post-processing bloom, lightning key boost & screen-projected heat haze synced live
   const roar = THREE.MathUtils.smoothstep(currentIgnition, 0.1, 0.98);
   const flicker = prefersReducedMotion ? 1.0 : 0.94 + 0.06 * Math.sin(elapsed * 21.0);
   bloomPass.strength = (0.24 + roar * 0.44) * flicker;
   underGlow.intensity = 0.58 + roar * 1.15;
+  moonKey.intensity = 2.35 + envFx.lightningValue * 2.65;
+  projectedFire.copy(fireGlowCenter).project(camera);
+  heatHazePass.uniforms.uCenter.value[0] = THREE.MathUtils.clamp(projectedFire.x * 0.5 + 0.5, 0.08, 0.92);
+  heatHazePass.uniforms.uCenter.value[1] = THREE.MathUtils.clamp(projectedFire.y * 0.5 + 0.5, 0.08, 0.92);
   heatHazePass.uniforms.uTime.value = elapsed;
   heatHazePass.uniforms.uIgnition.value = prefersReducedMotion ? 0.0 : currentIgnition;
 
@@ -402,17 +508,17 @@ function animate() {
     const parallaxY = mouseSmooth.y * 0.36 * parallaxScale;
     const scrollPushZ = -currentIgnition * 0.65;
 
-    camera.position.x = THREE.MathUtils.lerp(camera.position.x, HERO_CAM_POS.x + parallaxX + shakeX, Math.min(1, dt * 6.0));
-    camera.position.y = THREE.MathUtils.lerp(camera.position.y, HERO_CAM_POS.y + parallaxY + shakeY, Math.min(1, dt * 6.0));
-    camera.position.z = THREE.MathUtils.lerp(camera.position.z, HERO_CAM_POS.z + scrollPushZ, Math.min(1, dt * 6.0));
+    camera.position.x = THREE.MathUtils.lerp(camera.position.x, HERO_ACTIVE_POS.x + parallaxX + shakeX, Math.min(1, dt * 6.0));
+    camera.position.y = THREE.MathUtils.lerp(camera.position.y, HERO_ACTIVE_POS.y + parallaxY + shakeY, Math.min(1, dt * 6.0));
+    camera.position.z = THREE.MathUtils.lerp(camera.position.z, HERO_ACTIVE_POS.z + scrollPushZ, Math.min(1, dt * 6.0));
     camera.lookAt(
-      HERO_CAM_TARGET.x + mouseSmooth.x * 0.22 * parallaxScale,
-      HERO_CAM_TARGET.y + mouseSmooth.y * 0.14 * parallaxScale,
-      HERO_CAM_TARGET.z
+      HERO_ACTIVE_TARGET.x + mouseSmooth.x * 0.22 * parallaxScale,
+      HERO_ACTIVE_TARGET.y + mouseSmooth.y * 0.14 * parallaxScale,
+      HERO_ACTIVE_TARGET.z
     );
   }
 
-  audio.update(currentIgnition, elapsed, dt);
+  audio.update(currentIgnition, elapsed, dt, camera.position.y);
   composer.render();
   hud.update(dt, currentIgnition, getSnapshot(), pushFpsSample);
 }

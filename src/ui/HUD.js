@@ -35,7 +35,12 @@ export function createHUD(rootEl, callbacks) {
 
       <div class="nav-actions">
         <button type="button" class="hud-btn hud-btn--primary" id="btn-enter-3d">[ ENTER 3D EXPERIENCE ]</button>
-        <button type="button" class="hud-btn" id="btn-sound" aria-pressed="false">[ SOUND: OFF ]</button>
+        <div class="sound-cluster">
+          <button type="button" class="hud-btn" id="btn-sound" aria-pressed="false">[ SOUND: OFF ]</button>
+          <div id="volume-wrap" class="volume-wrap" title="Master volume">
+            <input id="volume-slider" class="ember-slider ember-slider--compact" type="range" min="0" max="100" value="85" aria-label="Sound volume" />
+          </div>
+        </div>
       </div>
     </header>
 
@@ -165,6 +170,8 @@ export function createHUD(rootEl, callbacks) {
   const telemetryRightEl = rootEl.querySelector('#telemetry-right');
   const reticleEl = rootEl.querySelector('#reticle-hud');
   const btnSound = rootEl.querySelector('#btn-sound');
+  const volumeWrap = rootEl.querySelector('#volume-wrap');
+  const volumeSlider = rootEl.querySelector('#volume-slider');
   const btnEnter3D = rootEl.querySelector('#btn-enter-3d');
   const btnLaunch3D = rootEl.querySelector('#btn-launch-3d');
   const navOrbit = rootEl.querySelector('#nav-orbit');
@@ -286,16 +293,19 @@ export function createHUD(rootEl, callbacks) {
         <div>
           <span class="drawer-section-label">Project Modules</span>
           <div class="code-list">
-            <div class="code-row"><code>src/main.js</code><span>Renderer, Bloom, ScrollTrigger, loop</span></div>
-            <div class="code-row"><code>src/scene/DragonRig.js</code><span>GLB/DRACO loader + sculpted fallback</span></div>
-            <div class="code-row"><code>src/scene/FireSystem.js</code><span>GPU fire, smoke, core jet & lights</span></div>
-            <div class="code-row"><code>src/scene/Environment.js</code><span>Sky dome, peaks, obsidian cliff</span></div>
-            <div class="code-row"><code>src/scene/textures.js</code><span>Nano Banana PBR loader + fallback</span></div>
-            <div class="code-row"><code>src/shaders/fire.vert/frag</code><span>3D Simplex curl noise & heat ramp</span></div>
+            <div class="code-row"><code>src/main.js</code><span>Renderer, Bloom, PMREM, loop</span></div>
+            <div class="code-row"><code>src/scene/DragonRig.js</code><span>GLB/DRACO + GPU rig &amp; normals</span></div>
+            <div class="code-row"><code>src/scene/FireSystem.js</code><span>Fire, smoke, steam &amp; nostril wisps</span></div>
+            <div class="code-row"><code>src/scene/Environment.js</code><span>Sky, peaks, ocean, lightning &amp; mist</span></div>
+            <div class="code-row"><code>src/scene/textures.js</code><span>PBR loader + Sobel normal gen</span></div>
+            <div class="code-row"><code>src/shaders/ocean.vert/frag</code><span>Gerstner waves, Fresnel &amp; foam</span></div>
+            <div class="code-row"><code>src/shaders/sky.vert/frag</code><span>Storm dome &amp; sheet lightning</span></div>
+            <div class="code-row"><code>src/shaders/fireStream.vert/frag</code><span>2-shell turbulent core jet</span></div>
+            <div class="code-row"><code>src/shaders/fire.vert/frag</code><span>3D Simplex curl &amp; flame atlas</span></div>
             <div class="code-row"><code>src/shaders/smoke.vert/frag</code><span>Fire-lit volumetric ash billows</span></div>
-            <div class="code-row"><code>src/shaders/heatHaze.js</code><span>Post-pass thermal ripple distortion</span></div>
-            <div class="code-row"><code>src/audio/FireAudio.js</code><span>Procedural Web Audio fire roar</span></div>
-            <div class="code-row"><code>src/ui/HUD.js</code><span>Reticle, gauge, telemetry & drawers</span></div>
+            <div class="code-row"><code>src/shaders/heatHaze.js</code><span>Projected thermal ripple pass</span></div>
+            <div class="code-row"><code>src/audio/FireAudio.js</code><span>Surf, roar, steam &amp; thunder synth</span></div>
+            <div class="code-row"><code>src/ui/HUD.js</code><span>Reticle, gauge, presets &amp; drawers</span></div>
           </div>
         </div>
       `;
@@ -334,6 +344,18 @@ export function createHUD(rootEl, callbacks) {
             <div class="stat-value stat-value--amber" id="d-stat-scroll">${Math.round(snapshot.scrollProgress * 100)}%</div>
           </div>
         </div>
+        <div>
+          <span class="drawer-section-label">Quality Preset</span>
+          <div class="preset-row" role="group" aria-label="Render quality preset">
+            <button type="button" class="hud-btn preset-btn ${snapshot.qualityPreset === 'low' ? 'is-active' : ''}" data-preset="low">LOW</button>
+            <button type="button" class="hud-btn preset-btn ${snapshot.qualityPreset === 'med' ? 'is-active' : ''}" data-preset="med">MED</button>
+            <button type="button" class="hud-btn preset-btn ${snapshot.qualityPreset === 'high' ? 'is-active' : ''}" data-preset="high">HIGH</button>
+          </div>
+          <div style="margin-top:8px;display:flex;align-items:center;justify-content:space-between;font-family:var(--font-mono);font-size:10px;color:var(--text-muted);">
+            <span>AUTO-ADAPTIVE DPR</span>
+            <button type="button" class="hud-btn" id="btn-auto-dpr" style="padding:4px 9px;font-size:9.5px;" aria-pressed="${snapshot.autoDpr}">${snapshot.autoDpr ? 'ON' : 'OFF'}</button>
+          </div>
+        </div>
         <div class="drawer-slider-row">
           <div class="drawer-slider-header">
             <span>MANUAL IGNITION OVERRIDE</span>
@@ -344,12 +366,14 @@ export function createHUD(rootEl, callbacks) {
             <button type="button" class="hud-btn" id="btn-sync-scroll">[ SYNC TO SCROLL ]</button>
           </div>
         </div>
-        <p style="font-size:12px;color:var(--text-dim);">Pixel ratio clamped to <code style="color:#ffd096">Math.min(dpr, 2)</code>. Rendering via ACESFilmicToneMapping + UnrealBloomPass + HeatHazePass + OutputPass.</p>
+        <p style="font-size:12px;color:var(--text-dim);">Active DPR: <code id="d-stat-dpr" style="color:#ffd096">${snapshot.pixelRatio.toFixed(2)}×</code>. Rendering via ACESFilmicToneMapping + PMREM + UnrealBloomPass + HeatHazePass + OutputPass.</p>
       `;
 
       const slider = drawerBody.querySelector('#drawer-ignition-slider');
       const dPct = drawerBody.querySelector('#d-ignition-pct');
       const syncBtn = drawerBody.querySelector('#btn-sync-scroll');
+      const presetBtns = Array.from(drawerBody.querySelectorAll('.preset-btn'));
+      const btnAutoDpr = drawerBody.querySelector('#btn-auto-dpr');
       slider.addEventListener('input', () => {
         const v = Number(slider.value) / 100;
         dPct.textContent = `${slider.value}%`;
@@ -357,6 +381,17 @@ export function createHUD(rootEl, callbacks) {
       });
       syncBtn.addEventListener('click', () => {
         callbacks.onClearManualIgnition();
+      });
+      presetBtns.forEach((pb) => {
+        pb.addEventListener('click', () => {
+          callbacks.onSetQualityPreset(pb.dataset.preset);
+          presetBtns.forEach((b) => b.classList.toggle('is-active', b === pb));
+        });
+      });
+      btnAutoDpr.addEventListener('click', () => {
+        const enabled = callbacks.onToggleAutoDpr();
+        btnAutoDpr.textContent = enabled ? 'ON' : 'OFF';
+        btnAutoDpr.setAttribute('aria-pressed', String(enabled));
       });
     }
   }
@@ -426,6 +461,11 @@ export function createHUD(rootEl, callbacks) {
     btnSound.textContent = on ? '[ SOUND: ON ]' : '[ SOUND: OFF ]';
     btnSound.setAttribute('aria-pressed', String(on));
     btnSound.classList.toggle('is-active', on);
+    volumeWrap.classList.toggle('is-visible', on);
+  });
+
+  volumeSlider.addEventListener('input', () => {
+    callbacks.onSetVolume(Number(volumeSlider.value) / 100);
   });
 
   orbitSlider.addEventListener('input', () => {
@@ -441,11 +481,6 @@ export function createHUD(rootEl, callbacks) {
     } else if (e.key.toLowerCase() === 'r') {
       callbacks.onResetCamera();
     }
-  });
-
-  window.addEventListener('pointermove', (e) => {
-    targetReticleX = e.clientX;
-    targetReticleY = e.clientY;
   });
 
   function drawSparkline(canvas) {
@@ -520,6 +555,7 @@ export function createHUD(rootEl, callbacks) {
           const sc = drawerBody.querySelector('#d-stat-calls');
           const st = drawerBody.querySelector('#d-stat-tris');
           const ss = drawerBody.querySelector('#d-stat-scroll');
+          const sdpr = drawerBody.querySelector('#d-stat-dpr');
           const spark = drawerBody.querySelector('#fps-sparkline');
           if (sf) sf.textContent = `${snapshot.fps} FPS`;
           if (sft) sft.textContent = `${snapshot.frameTimeMs.toFixed(1)} ms`;
@@ -527,6 +563,7 @@ export function createHUD(rootEl, callbacks) {
           if (sc) sc.textContent = String(snapshot.drawCalls);
           if (st) st.textContent = snapshot.triangles.toLocaleString();
           if (ss) ss.textContent = `${Math.round(snapshot.scrollProgress * 100)}%`;
+          if (sdpr) sdpr.textContent = `${snapshot.pixelRatio.toFixed(2)}×`;
           if (spark) drawSparkline(spark);
         } else if (activeDrawer === 'beast') {
           const bj = drawerBody.querySelector('#beast-jaw');

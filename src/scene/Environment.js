@@ -193,11 +193,13 @@ function injectCliffShader(material, sharedUniforms) {
 }
 
 /**
- * Injects warm volcanic ash valley haze & subtle moonlight ridge rim onto distant mountains.
+ * Injects triplanar volcanic rock strata detail, sharp ridge micro-contrast,
+ * warm valley ash haze, and subtle moonlight rim onto distant mountains without altering geometry.
  */
 function injectMountainShader(material, sharedUniforms) {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uIgnition = sharedUniforms.uIgnition;
+    shader.uniforms.uLightning = sharedUniforms.uLightning;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -217,25 +219,60 @@ function injectMountainShader(material, sharedUniforms) {
         '#include <common>',
         `#include <common>
         uniform float uIgnition;
+        uniform float uLightning;
         varying vec3 vMtnWorldPos;
-        varying vec3 vMtnWorldNorm;`
+        varying vec3 vMtnWorldNorm;
+
+        float mHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float mNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(mHash(i), mHash(i + vec2(1.0, 0.0)), u.x),
+            mix(mHash(i + vec2(0.0, 1.0)), mHash(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }
+        float mFbm(vec2 p) {
+          float v = 0.0;
+          float a = 0.52;
+          for (int i = 0; i < 4; i++) {
+            v += a * mNoise(p);
+            p *= 2.07;
+            a *= 0.48;
+          }
+          return v;
+        }`
       )
       .replace(
         '#include <dithering_fragment>',
         `
         vec3 N = normalize(vMtnWorldNorm);
         vec3 V = normalize(cameraPosition - vMtnWorldPos);
+        vec3 triW = pow(abs(N), vec3(3.0));
+        triW /= max(0.001, triW.x + triW.y + triW.z);
+        // Triplanar volcanic strata & crag breakup so distant ridges match foreground basalt texture
+        float nXY = mFbm(vMtnWorldPos.xy * vec2(0.32, 0.65));
+        float nZY = mFbm(vMtnWorldPos.zy * vec2(0.32, 0.65));
+        float nXZ = mFbm(vMtnWorldPos.xz * 0.24);
+        float triDetail = nXY * triW.z + nZY * triW.x + nXZ * triW.y;
+        float strata = 0.5 + 0.5 * sin(vMtnWorldPos.y * 2.4 + triDetail * 6.5);
+        float cragShade = mix(0.62, 1.18, clamp(triDetail * 0.72 + strata * 0.28, 0.0, 1.0));
+        float steepRock = 1.0 - smoothstep(0.35, 0.85, N.y);
+        gl_FragColor.rgb *= mix(0.92, cragShade, 0.58 + 0.32 * steepRock);
+
         float rim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 3.0);
-        // Cool mist moonlight grazing mountain silhouette crests
-        gl_FragColor.rgb += vec3(0.28, 0.36, 0.50) * rim * smoothstep(0.15, 0.9, N.y) * 0.55;
+        // Cool mist moonlight grazing mountain silhouette crests (flashes subtly with lightning)
+        gl_FragColor.rgb += vec3(0.28, 0.36, 0.50) * rim * smoothstep(0.15, 0.9, N.y) * (0.55 + uLightning * 0.85) * cragShade;
         // Deep moody smoky volcanic mist rising around valley floor
         float valley = smoothstep(0.2, -5.6, vMtnWorldPos.y);
-        gl_FragColor.rgb += vec3(0.24, 0.06, 0.012) * valley * (0.20 + 0.38 * uIgnition);
+        gl_FragColor.rgb += vec3(0.24, 0.06, 0.012) * valley * (0.18 + 0.35 * uIgnition);
         #include <dithering_fragment>
         `
       );
   };
-  material.customProgramCacheKey = () => 'volcanic_mountain_mist_v2';
+  material.customProgramCacheKey = () => 'volcanic_mountain_mist_v3';
 }
 
 /**
@@ -443,6 +480,50 @@ function createOceanGeometry(radius = 66, radialSegs = 128, ringSegs = 64) {
   return geo;
 }
 
+/**
+ * Generates a lightweight procedural stormy sky + amber horizon PMREM environment map
+ * so obsidian dragon scales, claws, horns, and wet shoreline rock pick up authentic PBR reflections.
+ */
+export function createStormEnvMap(renderer) {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  pmrem.compileEquirectangularShader();
+
+  const envScene = new THREE.Scene();
+  const domeGeo = new THREE.SphereGeometry(12, 24, 16);
+  const domeMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    vertexShader: /* glsl */ `
+      varying vec3 vDir;
+      void main() {
+        vDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      varying vec3 vDir;
+      void main() {
+        vec3 d = normalize(vDir);
+        float h = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
+        vec3 col = mix(vec3(0.08, 0.05, 0.04), vec3(0.16, 0.24, 0.36), smoothstep(0.45, 0.95, h));
+        // Storm moon soft highlight overhead rear-right
+        float moon = pow(max(0.0, dot(d, normalize(vec3(0.32, 0.68, -0.65)))), 14.0);
+        col += vec3(0.95, 1.15, 1.45) * moon;
+        // Volcanic amber glow band along lower-left horizon
+        float fireBand = pow(max(0.0, dot(d, normalize(vec3(-0.72, -0.08, -0.65)))), 3.0) * smoothstep(0.62, 0.15, d.y);
+        col += vec3(1.15, 0.38, 0.08) * fireBand * 0.85;
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+  envScene.add(new THREE.Mesh(domeGeo, domeMat));
+
+  const rt = pmrem.fromScene(envScene, 0.04);
+  domeGeo.dispose();
+  domeMat.dispose();
+  pmrem.dispose();
+  return rt.texture;
+}
+
 export function createEnvironment(scene) {
   const group = new THREE.Group();
   group.name = 'VolcanicEnvironment';
@@ -454,8 +535,17 @@ export function createEnvironment(scene) {
   const sharedUniforms = {
     uTime: { value: 0 },
     uIgnition: { value: 0 },
+    uLightning: { value: 0 },
     uFirePos: { value: new THREE.Vector3(-2.5, -0.6, 1.2) },
     uWaterLevel: { value: WATER_LEVEL },
+  };
+
+  // Storm sheet-lightning scheduler (synced across sky dome, mountain crests, ocean glints, and thunder audio)
+  const lightning = {
+    cooldown: 6.5,
+    timer: -1,
+    value: 0,
+    triggerThunder: false,
   };
 
   // 1. Stormy Volumetric Matte-Painted Sky Dome (`./textures/storm-sky.jpg` + dynamic GLSL glow)
@@ -468,6 +558,7 @@ export function createEnvironment(scene) {
       uHasSkyTex: { value: 0.0 },
       uTime: { value: 0 },
       uIgnition: { value: 0 },
+      uLightning: { value: 0 },
     },
     side: THREE.BackSide,
     depthWrite: false,
@@ -483,6 +574,7 @@ export function createEnvironment(scene) {
       uHasSkyTex: { value: 0.0 },
       uTime: { value: 0 },
       uIgnition: { value: 0 },
+      uLightning: { value: 0 },
       uWaterLevel: { value: WATER_LEVEL },
       uMoonDir: { value: new THREE.Vector3(3.5, 9.0, -7.5).normalize() },
       uMoonColor: { value: new THREE.Color(0xaac8ef) },
@@ -601,13 +693,36 @@ export function createEnvironment(scene) {
   return {
     group,
     emberCount: embers.count,
-    update(time, ignition, pixelRatio, firePos, mouthPos, breathDir, fireTailPos) {
+    update(time, ignition, pixelRatio, firePos, mouthPos, breathDir, fireTailPos, dt = 0.016) {
+      // Advance organic double-pulse sheet lightning flash cycle
+      lightning.triggerThunder = false;
+      if (lightning.timer >= 0) {
+        lightning.timer += dt;
+        const p1 = Math.exp(-Math.pow((lightning.timer - 0.08) / 0.055, 2.0));
+        const p2 = 0.72 * Math.exp(-Math.pow((lightning.timer - 0.29) / 0.085, 2.0));
+        lightning.value = Math.min(1.0, p1 + p2);
+        if (lightning.timer > 0.65) {
+          lightning.timer = -1;
+          lightning.value = 0;
+          lightning.cooldown = 11.5 + Math.random() * 9.5;
+        }
+      } else {
+        lightning.value = 0;
+        lightning.cooldown -= dt;
+        if (lightning.cooldown <= 0) {
+          lightning.timer = 0;
+          lightning.triggerThunder = true;
+        }
+      }
+
       sharedUniforms.uTime.value = time;
       sharedUniforms.uIgnition.value = ignition;
+      sharedUniforms.uLightning.value = lightning.value;
       if (firePos) sharedUniforms.uFirePos.value.copy(firePos);
 
       skyMat.uniforms.uTime.value = time;
       skyMat.uniforms.uIgnition.value = ignition;
+      skyMat.uniforms.uLightning.value = lightning.value;
 
       cliffMat.emissiveIntensity =
         1.45 + 0.35 * Math.sin(time * 1.9) + ignition * 1.25;
@@ -616,6 +731,7 @@ export function createEnvironment(scene) {
 
       oceanMat.uniforms.uTime.value = time;
       oceanMat.uniforms.uIgnition.value = ignition;
+      oceanMat.uniforms.uLightning.value = lightning.value;
       oceanMat.uniforms.uLavaLightIntensity.value = cliffLavaLight.intensity;
       if (firePos) oceanMat.uniforms.uFirePos.value.copy(firePos);
       if (mouthPos) oceanMat.uniforms.uMouthPos.value.copy(mouthPos);
@@ -630,6 +746,8 @@ export function createEnvironment(scene) {
         u.uTime.value = time;
         u.uIgnition.value = ignition;
       }
+
+      return { lightningValue: lightning.value, triggerThunder: lightning.triggerThunder };
     },
   };
 }

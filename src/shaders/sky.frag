@@ -2,6 +2,7 @@ uniform sampler2D uSkyTex;
 uniform float uHasSkyTex;
 uniform float uTime;
 uniform float uIgnition;
+uniform float uLightning;
 
 varying vec3 vWorldDir;
 
@@ -64,11 +65,11 @@ void main() {
   float cloudBelly = smoothstep(0.55, -0.15, dir.y);
   col += vec3(0.68, 0.20, 0.03) * fireSpread * cloudBelly * (0.16 + 0.72 * uIgnition) * (0.65 + 0.55 * drift);
 
-  // Subtle upper storm-cloud sheet lightning sheen behind the dragon's horns
+  // Synced storm-cloud sheet lightning behind dragon horns (driven by Environment.js controller)
   vec3 moonDir = normalize(vec3(0.12, 0.36, -0.92));
-  float moonSpot = pow(max(0.0, dot(dir, moonDir)), 5.0);
-  float flash = pow(max(0.0, sin(uTime * 0.41) * sin(uTime * 1.19 + 2.2)), 26.0);
-  col += vec3(0.28, 0.38, 0.52) * flash * moonSpot;
+  float moonSpot = pow(max(0.0, dot(dir, moonDir)), 3.2);
+  float cloudRidge = 0.55 + 0.45 * drift;
+  col += vec3(0.42, 0.58, 0.86) * uLightning * moonSpot * cloudRidge * 1.15;
 
   // Ground abyss dark transition below horizon
   col = mix(vec3(0.035, 0.02, 0.016), col, smoothstep(-0.26, -0.06, dir.y));

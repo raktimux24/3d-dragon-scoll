@@ -366,6 +366,171 @@ export function createFireSystem(scene) {
   smokePoints.renderOrder = 2;
   group.add(smokePoints);
 
+  // ---- 4b. FIRE-MEETS-OCEAN BILLOWING STEAM PLUMES (> 42% ignition) ----
+  const STEAM_COUNT = 96;
+  const steamGeo = new THREE.BufferGeometry();
+  const stPos = new Float32Array(STEAM_COUNT * 3);
+  const stOff = new Float32Array(STEAM_COUNT);
+  const stSeed = new Float32Array(STEAM_COUNT * 3);
+  const stScale = new Float32Array(STEAM_COUNT);
+  for (let i = 0; i < STEAM_COUNT; i++) {
+    stOff[i] = Math.random();
+    stSeed[i * 3 + 0] = Math.random();
+    stSeed[i * 3 + 1] = Math.random();
+    stSeed[i * 3 + 2] = Math.random();
+    stScale[i] = 1.0 + Math.random() * 1.4;
+  }
+  steamGeo.setAttribute('position', new THREE.BufferAttribute(stPos, 3));
+  steamGeo.setAttribute('aOffset', new THREE.BufferAttribute(stOff, 1));
+  steamGeo.setAttribute('aSeed', new THREE.BufferAttribute(stSeed, 3));
+  steamGeo.setAttribute('aScale', new THREE.BufferAttribute(stScale, 1));
+  steamGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(-4, -3.5, 2), 18);
+
+  const steamMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uIgnition: { value: 0 },
+      uHitPos: { value: new THREE.Vector3(-6.2, -4.05, 3.8) },
+      uPixelRatio: { value: Math.min(window.devicePixelRatio, 2) },
+      uParticleScale: { value: 1.0 },
+    },
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uIgnition;
+      uniform vec3 uHitPos;
+      uniform float uPixelRatio;
+      uniform float uParticleScale;
+      attribute float aOffset;
+      attribute vec3 aSeed;
+      attribute float aScale;
+      varying float vAge;
+      varying float vHeat;
+      void main() {
+        float activeSteam = smoothstep(0.42, 0.92, uIgnition);
+        float age = fract(uTime * (0.28 + aSeed.x * 0.24) + aOffset);
+        vec3 p = uHitPos;
+        p.x += (aSeed.y - 0.5) * 4.8 + sin(uTime * 1.1 + aSeed.z * 12.0 + age * 3.0) * age * 1.25 - age * 1.6;
+        p.z += (aSeed.z - 0.5) * 3.2 + cos(uTime * 0.9 + aSeed.x * 10.0) * age * 0.95;
+        p.y += pow(age, 0.85) * 3.85;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * mv;
+        gl_PointSize = clamp(aScale * uParticleScale * mix(0.85, 3.1, age) * (155.0 / max(2.0, -mv.z)) * uPixelRatio * activeSteam, 0.0, 220.0);
+        vAge = age;
+        vHeat = (1.0 - age) * (0.65 + 0.35 * sin(uTime * 6.0 + aSeed.x * 9.0));
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uIgnition;
+      varying float vAge;
+      varying float vHeat;
+      void main() {
+        vec2 c = gl_PointCoord - 0.5;
+        float r = length(c);
+        if (r > 0.5) discard;
+        float puff = smoothstep(0.5, 0.10, r);
+        float life = smoothstep(0.0, 0.18, vAge) * (1.0 - smoothstep(0.52, 1.0, vAge));
+        float activeSteam = smoothstep(0.42, 0.92, uIgnition);
+        vec3 coolSteam = vec3(0.24, 0.28, 0.33);
+        vec3 warmSteam = vec3(0.92, 0.42, 0.14);
+        vec3 col = mix(coolSteam, warmSteam, vHeat * 0.72);
+        gl_FragColor = vec4(col, puff * life * activeSteam * 0.28);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+  });
+  const steamPoints = new THREE.Points(steamGeo, steamMat);
+  steamPoints.name = 'OceanImpactSteam';
+  steamPoints.frustumCulled = false;
+  steamPoints.renderOrder = 3;
+  group.add(steamPoints);
+
+  // ---- 4c. IDLE NOSTRIL SMOKE WISPS & FANG SPARKS (0% - 25% scroll) ----
+  const NOSTRIL_COUNT = 48;
+  const nostrilGeo = new THREE.BufferGeometry();
+  const nPos = new Float32Array(NOSTRIL_COUNT * 3);
+  const nOff = new Float32Array(NOSTRIL_COUNT);
+  const nSeed = new Float32Array(NOSTRIL_COUNT * 3);
+  const nSide = new Float32Array(NOSTRIL_COUNT);
+  for (let i = 0; i < NOSTRIL_COUNT; i++) {
+    nOff[i] = Math.random();
+    nSeed[i * 3 + 0] = Math.random();
+    nSeed[i * 3 + 1] = Math.random();
+    nSeed[i * 3 + 2] = Math.random();
+    nSide[i] = i % 2 === 0 ? 0.0 : 1.0;
+  }
+  nostrilGeo.setAttribute('position', new THREE.BufferAttribute(nPos, 3));
+  nostrilGeo.setAttribute('aOffset', new THREE.BufferAttribute(nOff, 1));
+  nostrilGeo.setAttribute('aSeed', new THREE.BufferAttribute(nSeed, 3));
+  nostrilGeo.setAttribute('aSide', new THREE.BufferAttribute(nSide, 1));
+  nostrilGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1.5, 2.5), 14);
+
+  const nostrilMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uIgnition: { value: 0 },
+      uNostrilL: { value: new THREE.Vector3(0.1, 1.2, 3.0) },
+      uNostrilR: { value: new THREE.Vector3(-0.1, 1.2, 3.0) },
+      uPixelRatio: { value: Math.min(window.devicePixelRatio, 2) },
+      uParticleScale: { value: 1.0 },
+    },
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uIgnition;
+      uniform vec3 uNostrilL;
+      uniform vec3 uNostrilR;
+      uniform float uPixelRatio;
+      uniform float uParticleScale;
+      attribute float aOffset;
+      attribute vec3 aSeed;
+      attribute float aSide;
+      varying float vAge;
+      varying float vSpark;
+      void main() {
+        float age = fract(uTime * (0.48 + aSeed.x * 0.35) + aOffset);
+        vec3 base = mix(uNostrilL, uNostrilR, aSide);
+        float sideSign = aSide < 0.5 ? 1.0 : -1.0;
+        vec3 p = base;
+        p.x += (sideSign * 0.28 + (aSeed.y - 0.5) * 0.22) * age + sin(uTime * 2.2 + aSeed.z * 6.28) * age * 0.14;
+        p.y += age * (0.68 + aSeed.x * 0.42);
+        p.z += age * 0.28 + (aSeed.z - 0.5) * 0.15;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * mv;
+        float idleWeight = 1.0 - smoothstep(0.28, 0.72, uIgnition);
+        float isSpark = step(0.76, aSeed.x);
+        float sz = mix(0.65 + age * 1.45, 0.22, isSpark) * uParticleScale;
+        gl_PointSize = clamp(sz * (82.0 / max(1.5, -mv.z)) * uPixelRatio * (0.35 + 0.65 * idleWeight), 0.0, 58.0);
+        vAge = age;
+        vSpark = isSpark;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uIgnition;
+      varying float vAge;
+      varying float vSpark;
+      void main() {
+        vec2 c = gl_PointCoord - 0.5;
+        float r = length(c);
+        if (r > 0.5) discard;
+        float soft = smoothstep(0.5, 0.08, r);
+        float life = smoothstep(0.0, 0.12, vAge) * (1.0 - smoothstep(0.55, 1.0, vAge));
+        float fade = 0.35 + 0.65 * (1.0 - smoothstep(0.28, 0.72, uIgnition));
+        vec3 smokeCol = mix(vec3(0.38, 0.24, 0.16), vec3(0.18, 0.19, 0.22), vAge);
+        vec3 sparkCol = vec3(1.0, 0.64, 0.16) * 2.1;
+        vec3 col = mix(smokeCol, sparkCol, vSpark);
+        float alpha = soft * life * fade * mix(0.30, 0.92, vSpark);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+  });
+  const nostrilPoints = new THREE.Points(nostrilGeo, nostrilMat);
+  nostrilPoints.name = 'NostrilWisps';
+  nostrilPoints.frustumCulled = false;
+  nostrilPoints.renderOrder = 6;
+  group.add(nostrilPoints);
+
   // ---- 5. REACTIVE STREAM POINT LIGHTS ----
   const midStreamLight = new THREE.PointLight(0xff6412, 0, 22, 1.4);
   const tailLight = new THREE.PointLight(0xff3e08, 0, 24, 1.5);
@@ -375,6 +540,7 @@ export function createFireSystem(scene) {
   const rightVec = new THREE.Vector3();
   const orthoUp = new THREE.Vector3();
   const lookTarget = new THREE.Vector3();
+  const hitOceanPt = new THREE.Vector3();
 
   const applyBasis = (u, time, origin, dir, ignition, pixelRatio) => {
     u.uTime.value = time;
@@ -388,8 +554,15 @@ export function createFireSystem(scene) {
 
   return {
     group,
-    particleCount: BODY_COUNT + CORE_COUNT + DORSAL_COUNT + sparks.count + SMOKE_COUNT,
-    update(time, origin, dir, ignition, pixelRatio) {
+    particleCount: BODY_COUNT + CORE_COUNT + DORSAL_COUNT + sparks.count + SMOKE_COUNT + STEAM_COUNT + NOSTRIL_COUNT,
+    setParticleScale(scale) {
+      const s = THREE.MathUtils.clamp(scale, 0.5, 1.25);
+      bodyMat.uniforms.uParticleScale.value = s;
+      coreMat.uniforms.uParticleScale.value = s;
+      steamMat.uniforms.uParticleScale.value = s;
+      nostrilMat.uniforms.uParticleScale.value = s;
+    },
+    update(time, origin, dir, ignition, pixelRatio, nostrilL = null, nostrilR = null) {
       rightVec.crossVectors(dir, upRef).normalize();
       if (rightVec.lengthSq() < 0.001) rightVec.set(0, 0, 1);
       orthoUp.crossVectors(rightVec, dir).normalize();
@@ -411,6 +584,21 @@ export function createFireSystem(scene) {
       innerStreamMat.uniforms.uIgnition.value = ignition;
       outerStreamMat.uniforms.uTime.value = time;
       outerStreamMat.uniforms.uIgnition.value = ignition;
+
+      // Project diagonal fire jet to ocean plane (y = -4.05) for rising impact steam plumes
+      const tHit = dir.y < -0.05 ? Math.min(12.5, Math.max(2.0, (-4.05 - origin.y) / dir.y)) : 8.5;
+      hitOceanPt.copy(origin).addScaledVector(dir, tHit);
+      hitOceanPt.y = -4.05;
+      steamMat.uniforms.uTime.value = time;
+      steamMat.uniforms.uIgnition.value = ignition;
+      steamMat.uniforms.uHitPos.value.copy(hitOceanPt);
+      steamMat.uniforms.uPixelRatio.value = pixelRatio;
+
+      nostrilMat.uniforms.uTime.value = time;
+      nostrilMat.uniforms.uIgnition.value = ignition;
+      nostrilMat.uniforms.uPixelRatio.value = pixelRatio;
+      if (nostrilL) nostrilMat.uniforms.uNostrilL.value.copy(nostrilL);
+      if (nostrilR) nostrilMat.uniforms.uNostrilR.value.copy(nostrilR);
 
       const flick1 = 0.86 + 0.14 * Math.sin(time * 29.0) + 0.09 * Math.cos(time * 41.3);
       const flick2 = 0.82 + 0.18 * Math.sin(time * 19.4 + 2.1);

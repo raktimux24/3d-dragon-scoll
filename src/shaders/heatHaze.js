@@ -3,6 +3,7 @@ export const HeatHazeShader = {
     tDiffuse: { value: null },
     uTime: { value: 0 },
     uIgnition: { value: 0 },
+    uCenter: { value: [0.32, 0.36] },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -15,14 +16,14 @@ export const HeatHazeShader = {
     uniform sampler2D tDiffuse;
     uniform float uTime;
     uniform float uIgnition;
+    uniform vec2 uCenter;
     varying vec2 vUv;
 
     void main() {
       vec2 uv = vUv;
 
-      // Focus delicate shimmering heat-haze distortion around the lower-left fire diagonal
-      vec2 fireCenter = vec2(0.32, 0.36);
-      float d = length((uv - fireCenter) * vec2(1.0, 1.35));
+      // Focus shimmering heat-haze distortion dynamically around the projected screen-space fire midpoint
+      float d = length((uv - uCenter) * vec2(1.0, 1.35));
       float hazeZone = smoothstep(0.56, 0.06, d) * smoothstep(0.08, 0.9, uIgnition);
 
       float waveX = sin(uv.y * 46.0 - uTime * 8.5 + sin(uv.x * 16.0)) * 0.0022;

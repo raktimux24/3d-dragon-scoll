@@ -21,7 +21,11 @@ export class FireAudio {
     this.subOsc = null;
     this.surfGain = null;
     this.surfFilter = null;
+    this.steamGain = null;
+    this.steamFilter = null;
     this.windGain = null;
+    this.volume = 0.85;
+    this.thunderDelay = -1;
     this.crackleTimer = 0;
     this.noiseBuffer = null;
     this.pinkBuffer = null;
@@ -151,6 +155,19 @@ export class FireAudio {
     this.subOsc.connect(subLp).connect(this.subGain).connect(this.masterGain);
     this.subOsc.start();
 
+    // 6. Boiling fire-meets-ocean steam sizzle hiss (opens sharply above 42% ignition)
+    const steamSrc = this.ctx.createBufferSource();
+    steamSrc.buffer = pinkBuffer;
+    steamSrc.loop = true;
+    this.steamFilter = this.ctx.createBiquadFilter();
+    this.steamFilter.type = 'bandpass';
+    this.steamFilter.frequency.value = 2600;
+    this.steamFilter.Q.value = 0.6;
+    this.steamGain = this.ctx.createGain();
+    this.steamGain.gain.value = 0.001;
+    steamSrc.connect(this.steamFilter).connect(this.steamGain).connect(this.masterGain);
+    steamSrc.start();
+
     this.initialized = true;
   }
 
@@ -165,7 +182,7 @@ export class FireAudio {
 
     const now = this.ctx.currentTime;
     this.masterGain.gain.cancelScheduledValues(now);
-    this.masterGain.gain.setTargetAtTime(this.enabled ? 0.85 : 0.0001, now, 0.08);
+    this.masterGain.gain.setTargetAtTime(this.enabled ? this.volume : 0.0001, now, 0.08);
 
     if (resumePromise) {
       await resumePromise;
@@ -198,7 +215,44 @@ export class FireAudio {
     src.start(now, Math.random() * 3.0, dur + 0.02);
   }
 
-  update(ignition, time, dt = 0.016) {
+  setVolume(val) {
+    this.volume = Math.max(0, Math.min(1, Number(val)));
+    if (this.initialized && this.enabled && this.ctx && this.masterGain) {
+      this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.06);
+    }
+  }
+
+  triggerThunder() {
+    if (!this.initialized || !this.enabled || !this.ctx || this.ctx.state !== 'running') return;
+    // Schedule realistic speed-of-sound rolling delay after lightning flash
+    if (this.thunderDelay < 0) {
+      this.thunderDelay = 1.0 + Math.random() * 1.1;
+    }
+  }
+
+  _playThunderBoom() {
+    if (!this.ctx || !this.noiseBuffer || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    src.loop = true;
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(220, now);
+    lp.frequency.exponentialRampToValueAtTime(58, now + 2.6);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.68, now + 0.16);
+    g.gain.exponentialRampToValueAtTime(0.24, now + 0.85);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 2.8);
+
+    src.connect(lp).connect(g).connect(this.masterGain);
+    src.start(now, Math.random() * 2.0, 2.9);
+  }
+
+  update(ignition, time, dt = 0.016, cameraY = 0.72) {
     if (!this.initialized || !this.enabled || !this.ctx) return;
     if (this.ctx.state !== 'running') return;
 
@@ -206,13 +260,22 @@ export class FireAudio {
     const roar = Math.max(0, Math.min(1, ignition));
     const flicker = 0.88 + 0.12 * Math.sin(time * 13.0);
     const surfWave = 0.5 + 0.5 * Math.sin(time * 0.62);
+    // Modulate surf closer/louder when low near ocean waves, slightly airier wind from crest overview
+    const heightNorm = Math.max(0, Math.min(1, (cameraY + 1.5) / 8.0));
+    const surfProx = 1.18 - heightNorm * 0.42;
+    const windLift = 0.88 + heightNorm * 0.28;
 
     // Stormy ocean surf swells gently in and out even at 0% idle
     this.surfFilter.frequency.setTargetAtTime(340 + surfWave * 420 + roar * 180, now, 0.22);
-    this.surfGain.gain.setTargetAtTime(0.32 + surfWave * 0.22, now, 0.22);
+    this.surfGain.gain.setTargetAtTime((0.32 + surfWave * 0.22) * surfProx, now, 0.22);
 
     // Howling volcanic wind bed
-    this.windGain.gain.setTargetAtTime(0.26 + Math.sin(time * 0.37) * 0.08 + roar * 0.12, now, 0.18);
+    this.windGain.gain.setTargetAtTime((0.26 + Math.sin(time * 0.37) * 0.08 + roar * 0.12) * windLift, now, 0.18);
+
+    // Boiling steam-sizzle hiss as flame jet skims across ocean waves
+    const steamAmt = Math.max(0, Math.min(1, (roar - 0.38) / 0.55));
+    this.steamFilter.frequency.setTargetAtTime(2100 + steamAmt * 1400 * flicker, now, 0.12);
+    this.steamGain.gain.setTargetAtTime(steamAmt * steamAmt * 0.34, now, 0.12);
 
     // Roaring fire torrent sweeps sharply in intensity & brightness with scroll
     this.roarFilter.frequency.setTargetAtTime(420 + roar * 1180 * flicker, now, 0.08);
@@ -223,6 +286,14 @@ export class FireAudio {
 
     this.subOsc.frequency.setTargetAtTime(48 + roar * 26 + Math.sin(time * 2.5) * 3, now, 0.1);
     this.subGain.gain.setTargetAtTime(0.10 + roar * 0.28, now, 0.1);
+
+    if (this.thunderDelay >= 0) {
+      this.thunderDelay -= dt;
+      if (this.thunderDelay <= 0) {
+        this.thunderDelay = -1;
+        this._playThunderBoom();
+      }
+    }
 
     // Ember crackle pops (subtle at idle, dense crackling roar during ignition)
     this.crackleTimer -= dt;
@@ -248,6 +319,7 @@ export class FireAudio {
       enabled: this.enabled,
       contextState: this.ctx ? this.ctx.state : 'uninitialized',
       masterGain: this.masterGain ? Number(this.masterGain.gain.value.toFixed(3)) : 0,
+      volume: this.volume,
       rms: Number(rms.toFixed(4)),
     };
   }

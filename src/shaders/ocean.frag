@@ -2,6 +2,7 @@ uniform sampler2D uSkyTex;
 uniform float uHasSkyTex;
 uniform float uTime;
 uniform float uIgnition;
+uniform float uLightning;
 uniform float uWaterLevel;
 uniform vec3 uMoonDir;
 uniform vec3 uMoonColor;
@@ -153,10 +154,11 @@ void main() {
   float crestThin = smoothstep(-0.08, 0.24, vWaveHeight) * (0.45 + 0.55 * vCrest);
   vec3 waterBody = mix(deepWater, shallowSlate, crestThin * (0.48 + 0.52 * backLit));
 
-  // Cool stormy moonlight specular shimmer (softer, silkier highlights — no frosty bright noise)
+  // Cool stormy moonlight specular shimmer (boosted briefly when sheet lightning flashes overhead)
+  float moonBoost = 1.0 + uLightning * 1.45;
   float moonSpecTight = specLobe(N, V, uMoonDir, 76.0);
   float moonSpecWide = specLobe(N, V, uMoonDir, 18.0);
-  vec3 moonLight = uMoonColor * (moonSpecTight * 0.95 + moonSpecWide * 0.16) * (0.38 + 0.62 * fresnel);
+  vec3 moonLight = uMoonColor * (moonSpecTight * 0.95 + moonSpecWide * 0.16) * (0.38 + 0.62 * fresnel) * moonBoost;
 
   float rimSpec = specLobe(N, V, uRimDir, 42.0) * 0.24 + specLobe(N, V, uRimDir, 12.0) * 0.10;
   vec3 rimLight = uRimColor * rimSpec * (0.32 + 0.68 * fresnel);

@@ -1375,7 +1375,7 @@ function findBoneByAliases(root, aliases) {
  * Creates the articulated fire dragon rig, attempting `/models/dragon.glb` via manifest + GLTFLoader/DRACOLoader
  * and seamlessly activating the sculpted high-detail procedural dragon with custom rim/fire shaders.
  */
-export async function createDragonRig(scene) {
+export async function createDragonRig(scene, onProgress = null) {
   const rigRoot = new THREE.Group();
   rigRoot.name = 'DragonRigRoot';
   // Perched heroically right-of-center atop the craggy volcanic cliff, facing viewer-left (-X, +Z)
@@ -1414,8 +1414,8 @@ export async function createDragonRig(scene) {
     rest.chestPos = rig.bones.chest ? rig.bones.chest.position.clone() : new THREE.Vector3();
   };
 
-  // Injects subtle organic breathing, wing flexing, hue-isolated pulsing molten magma veins,
-  // cool moonlight Fresnel rim, and fiery orange bounce light directly onto the sculpted GLB PBR material!
+  // Injects organic head/jaw/wing/tail deformation (WITH matching objectNormal rotation so PBR shading tracks motion!),
+  // pulsing molten magma veins, cool moonlight Fresnel rim, and fiery orange bounce light on the sculpted GLB material.
   const injectGLBLivingShader = (material) => {
     material.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = sharedUniforms.uTime;
@@ -1426,95 +1426,126 @@ export async function createDragonRig(scene) {
       shader.uniforms.uTailWag = sharedUniforms.uTailWag;
       shader.uniforms.uTailPhase = sharedUniforms.uTailPhase;
 
+      const deformHelpers = `
+        uniform float uTime;
+        uniform float uIgnition;
+        uniform vec3 uFirePos;
+        uniform float uHeadYaw;
+        uniform float uHeadPitch;
+        uniform float uTailWag;
+        uniform float uTailPhase;
+
+        vec3 applyHeadRot(vec3 v, float pitch, float yaw) {
+          float cp = cos(pitch);
+          float sp = sin(pitch);
+          float cy = cos(yaw);
+          float sy = sin(yaw);
+          float py = v.y * cp - v.z * sp;
+          float pz = v.y * sp + v.z * cp;
+          float px = v.x * cy + pz * sy;
+          pz = -v.x * sy + pz * cy;
+          return vec3(px, py, pz);
+        }
+
+        vec3 applyWingRot(vec3 v, float ang, float wingSide) {
+          float cf = cos(ang);
+          float sf = sin(ang);
+          return vec3(v.x * cf - v.y * sf * wingSide, v.x * sf * wingSide + v.y * cf, v.z);
+        }
+
+        vec3 deformDragonVertex(vec3 pos, inout vec3 norm) {
+          float roarV = smoothstep(0.06, 0.96, uIgnition);
+
+          // Exact raw GLB neck-to-head mask
+          float headMask = smoothstep(0.34, 0.48, pos.z)
+                         * smoothstep(-0.20, -0.05, pos.y)
+                         * (1.0 - smoothstep(0.20, 0.36, abs(pos.x)));
+
+          // Wing mask computed before head transform
+          float wingSide = pos.x >= 0.0 ? 1.0 : -1.0;
+          float wingDist = abs(pos.x);
+          float wingMask = smoothstep(0.18, 0.38, wingDist) * (1.0 - smoothstep(0.32, 0.48, pos.z));
+
+          vec3 outPos = pos;
+
+          // 1. Head/neck tracking + anatomical skull-joint rotational jaw hinge
+          if (headMask > 0.001) {
+            vec3 jawPivot = vec3(0.0, -0.02, 0.45);
+            float jawMask = smoothstep(-0.04, -0.10, pos.y) * smoothstep(0.45, 0.56, pos.z) * headMask;
+            float jawAng = -jawMask * roarV * 0.26;
+            if (jawMask > 0.001) {
+              vec3 jp = outPos - jawPivot;
+              float cj = cos(jawAng);
+              float sj = sin(jawAng);
+              outPos = jawPivot + vec3(jp.x, jp.y * cj - jp.z * sj, jp.y * sj + jp.z * cj);
+              norm = vec3(norm.x, norm.y * cj - norm.z * sj, norm.y * sj + norm.z * cj);
+            }
+            vec3 neckPivot = vec3(0.0, 0.01, 0.41);
+            outPos = neckPivot + applyHeadRot(outPos - neckPivot, uHeadPitch * headMask, uHeadYaw * headMask);
+            norm = applyHeadRot(norm, uHeadPitch * headMask, uHeadYaw * headMask);
+          }
+
+          // 2. Shoulder-pivoted scroll-driven wing flapping + normal rotation
+          if (wingMask > 0.001) {
+            float scrollFlap = sin(uIgnition * 12.56637) * 0.28 + roarV * 0.22;
+            float idleFlap = sin(uTime * 1.45) * 0.075;
+            float tipLag = sin(uTime * 1.45 - wingDist * 1.9 + uIgnition * 6.0) * 0.045 * smoothstep(0.35, 0.94, wingDist);
+            float flapAngle = (scrollFlap + idleFlap + tipLag) * wingMask;
+            vec3 shPivot = vec3(wingSide * 0.20, 0.04, 0.0);
+            outPos = shPivot + applyWingRot(outPos - shPivot, flapAngle, wingSide);
+            norm = applyWingRot(norm, flapAngle, wingSide);
+            outPos.z += wingMask * (sin(uIgnition * 12.56637) * 0.08 - roarV * 0.06);
+          }
+
+          // 3. Rhythmic chest breathing expansion
+          float chestMask = exp(-dot(pos.xy * vec2(2.6, 2.2), pos.xy * vec2(2.6, 2.2))) * (1.0 - headMask);
+          outPos *= 1.0 + chestMask * sin(uTime * 1.65) * 0.020;
+
+          // 4. Random-interval sinuous tail swag + approximate yaw derivative rotated onto tail normal
+          float tailMask = smoothstep(0.16, 0.60, -pos.z)
+                         * (1.0 - smoothstep(0.09, 0.16, abs(pos.x)))
+                         * (1.0 - smoothstep(-0.08, 0.04, pos.y));
+          if (tailMask > 0.001) {
+            float tailFlex = pow(tailMask, 1.35);
+            float phase = uTailPhase - tailMask * 3.6;
+            float whipWave = sin(phase);
+            float idleDrift = sin(uTime * 0.85 - tailMask * 2.4) * 0.022;
+            float dxTail = whipWave * uTailWag * tailFlex + idleDrift * tailFlex;
+            outPos.x += dxTail;
+            outPos.y += (abs(whipWave) * uTailWag * 0.36 + sin(uTailPhase * 0.5) * uTailWag * 0.14) * tailFlex;
+            outPos.z += abs(dxTail) * 0.18 * tailMask;
+            // Derivative d(dxTail)/d(-z) rotates tail normals cleanly around Y as tail curves
+            float tailSlope = cos(phase) * uTailWag * tailMask * 2.2;
+            float ct = cos(tailSlope);
+            float st = sin(tailSlope);
+            norm = vec3(norm.x * ct + norm.z * st, norm.y, -norm.x * st + norm.z * ct);
+          }
+
+          norm = normalize(norm);
+          return outPos;
+        }
+      `;
+
       shader.vertexShader = shader.vertexShader
         .replace(
           '#include <common>',
           `#include <common>
-          uniform float uTime;
-          uniform float uIgnition;
-          uniform float uHeadYaw;
-          uniform float uHeadPitch;
-          uniform float uTailWag;
-          uniform float uTailPhase;
+          ${deformHelpers}
           varying vec3 vGlbWorldPos;
           varying vec3 vGlbWorldNorm;`
         )
         .replace(
+          '#include <beginnormal_vertex>',
+          `#include <beginnormal_vertex>
+          vec3 _tmpNorm = objectNormal;
+          deformDragonVertex(position, _tmpNorm);
+          objectNormal = _tmpNorm;`
+        )
+        .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
-          float roarV = smoothstep(0.06, 0.96, uIgnition);
-
-          // Exact raw GLB neck-to-head mask (measured from vertex slices: head/snout/horns z > 0.38, wings |x| > 0.30)
-          float headMask = smoothstep(0.34, 0.48, transformed.z)
-                         * smoothstep(-0.20, -0.05, transformed.y)
-                         * (1.0 - smoothstep(0.20, 0.36, abs(transformed.x)));
-
-          // Rotate sculpted head, snout, jaws, eyes, and horns smoothly toward the user's cursor
-          vec3 neckPivot = vec3(0.0, 0.01, 0.41);
-          vec3 hp = transformed - neckPivot;
-          float cy = cos(uHeadYaw * headMask);
-          float sy = sin(uHeadYaw * headMask);
-          float cp = cos(uHeadPitch * headMask);
-          float sp = sin(uHeadPitch * headMask);
-          // Pitch (X-axis)
-          float py = hp.y * cp - hp.z * sp;
-          float pz = hp.y * sp + hp.z * cp;
-          hp.y = py;
-          hp.z = pz;
-          // Yaw (Y-axis)
-          float px = hp.x * cy + hp.z * sy;
-          pz = -hp.x * sy + hp.z * cy;
-          hp.x = px;
-          hp.z = pz;
-          // Subtle jaw gape opening downward during roaring fire breath
-          float jawMask = smoothstep(-0.04, -0.10, transformed.y) * smoothstep(0.45, 0.56, transformed.z) * headMask;
-          hp.y -= jawMask * roarV * 0.048;
-          transformed = neckPivot + hp;
-
-          // Dramatic shoulder-pivoted scroll-driven wing flapping + rhythmic idle breath flex!
-          float wingSide = transformed.x >= 0.0 ? 1.0 : -1.0;
-          float wingDist = abs(transformed.x);
-          float wingMask = smoothstep(0.18, 0.38, wingDist) * (1.0 - smoothstep(0.32, 0.48, transformed.z));
-          if (wingMask > 0.001) {
-            // Two muscular sweeping wingbeats across 0% -> 100% scroll + soaring roar flare + organic idle flex
-            float scrollFlap = sin(uIgnition * 12.56637) * 0.28 + roarV * 0.22;
-            float idleFlap = sin(uTime * 1.45) * 0.075;
-            // Outer wingtip trailing lag so leathery membranes whip naturally behind shoulder bones
-            float tipLag = sin(uTime * 1.45 - wingDist * 1.9 + uIgnition * 6.0) * 0.045 * smoothstep(0.35, 0.94, wingDist);
-            float flapAngle = (scrollFlap + idleFlap + tipLag) * wingMask;
-            float cf = cos(flapAngle);
-            float sf = sin(flapAngle);
-            vec3 shPivot = vec3(wingSide * 0.20, 0.04, 0.0);
-            vec3 wp = transformed - shPivot;
-            // Mirror flap rotation around Z so both wings beat symmetrically up and down!
-            float rx = wp.x * cf - wp.y * sf * wingSide;
-            float ry = wp.x * sf * wingSide + wp.y * cf;
-            wp.x = rx;
-            wp.y = ry;
-            // Slight forward sweep on downstroke/roar for heroic silhouette drama
-            wp.z += wingMask * (sin(uIgnition * 12.56637) * 0.08 - roarV * 0.06);
-            transformed = shPivot + wp;
-          }
-
-          // Rhythmic chest breathing expansion near torso center
-          float chestMask = exp(-dot(transformed.xy * vec2(2.6, 2.2), transformed.xy * vec2(2.6, 2.2))) * (1.0 - headMask);
-          transformed *= 1.0 + chestMask * sin(uTime * 1.65) * 0.020;
-
-          // Anatomically masked sinuous tail swag (exact GLB tail bounds: z < -0.15, |x| < 0.09, y < -0.08)
-          // Driven by random-interval burst envelope uTailWag & travelling phase uTailPhase so hips/legs stay anchored
-          float tailMask = smoothstep(0.16, 0.60, -transformed.z)
-                         * (1.0 - smoothstep(0.09, 0.16, abs(transformed.x)))
-                         * (1.0 - smoothstep(-0.08, 0.04, transformed.y));
-          if (tailMask > 0.001) {
-            float tailFlex = pow(tailMask, 1.35);
-            float whipWave = sin(uTailPhase - tailMask * 3.6);
-            float idleDrift = sin(uTime * 0.85 - tailMask * 2.4) * 0.022;
-            float dxTail = whipWave * uTailWag * tailFlex + idleDrift * tailFlex;
-            transformed.x += dxTail;
-            // Subtle upward predatory curl & slight arc foreshortening as the spiked tail tip whips sideways
-            transformed.y += (abs(whipWave) * uTailWag * 0.36 + sin(uTailPhase * 0.5) * uTailWag * 0.14) * tailFlex;
-            transformed.z += abs(dxTail) * 0.18 * tailMask;
-          }`
+          vec3 _unusedNorm = vec3(0.0, 1.0, 0.0);
+          transformed = deformDragonVertex(transformed, _unusedNorm);`
         )
         .replace(
           '#include <worldpos_vertex>',
@@ -1566,7 +1597,7 @@ export async function createDragonRig(scene) {
           `
         );
     };
-    material.customProgramCacheKey = () => 'rodin_dragon_living_v2';
+    material.customProgramCacheKey = () => 'rodin_dragon_living_v3';
   };
 
   // Attempt loading custom sculpted `/models/dragon.glb` FIRST so zero flash of procedural fallback occurs
@@ -1586,7 +1617,18 @@ export async function createDragonRig(scene) {
       const gltfLoader = new GLTFLoader();
       gltfLoader.setDRACOLoader(dracoLoader);
 
-      const gltf = await gltfLoader.loadAsync(modelUrl);
+      const gltf = await new Promise((resolve, reject) => {
+        gltfLoader.load(
+          modelUrl,
+          resolve,
+          (xhr) => {
+            if (onProgress && xhr.lengthComputable && xhr.total > 0) {
+              onProgress(Math.min(1, xhr.loaded / xhr.total), 'Streaming sculpted wyrm...');
+            }
+          },
+          reject
+        );
+      });
       const model = gltf.scene;
       model.traverse((node) => {
         if (node.isMesh) {
@@ -1660,10 +1702,32 @@ export async function createDragonRig(scene) {
       }
 
       mouthAnchor.add(mouthLight);
+
+      // Subtle inner molten throat furnace glow nestled inside open jaws (enhances tight close-ups)
+      const throatCoreMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0.95, 0.28, 0.03),
+        transparent: true,
+        opacity: 0.48,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const throatCore = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 10), throatCoreMat);
+      throatCore.scale.set(1.05, 0.72, 1.55);
+      throatCore.position.set(0, 0.03, -0.22);
+      mouthAnchor.add(throatCore);
+
+      // Nostril world-tracking anchors matching flared snout vents (raw (±0.028, +0.005, 0.618))
+      const nostrilL = new THREE.Object3D();
+      const nostrilR = new THREE.Object3D();
+      wrapper.add(nostrilL, nostrilR);
+
       active = {
         root: wrapper,
         bones,
         mouthAnchor,
+        nostrilL,
+        nostrilR,
+        throatCoreMat,
         materials: null,
         source: 'glb',
         mixer,
@@ -1706,8 +1770,11 @@ export async function createDragonRig(scene) {
   // Exact GPU neck pivot & mouth offset inside wrapper space so fire tracks head rotation 1:1
   const glbNeckPivot = new THREE.Vector3(0.0, 2.43, 2.48);
   const glbMouthRel = new THREE.Vector3(0.01, 2.10 - 2.43, 3.47 - 2.48);
+  const glbNostrilLRel = new THREE.Vector3(0.17, -0.03, 1.25);
+  const glbNostrilRRel = new THREE.Vector3(-0.17, -0.03, 1.25);
   const glbHeadEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   const tmpMouthLocal = new THREE.Vector3();
+  const tmpNostrilLocal = new THREE.Vector3();
 
   return {
     rigRoot,
@@ -1725,6 +1792,21 @@ export async function createDragonRig(scene) {
       headPitchDeg: +(current.headPitch * (180 / Math.PI)).toFixed(1),
       jawOpenDeg: +(current.jawOpen * (180 / Math.PI)).toFixed(1),
     }),
+    getNostrilWorldPositions(outL, outR) {
+      if (active.nostrilL && active.nostrilR) {
+        active.nostrilL.updateWorldMatrix(true, false);
+        active.nostrilR.updateWorldMatrix(true, false);
+        active.nostrilL.getWorldPosition(outL);
+        active.nostrilR.getWorldPosition(outR);
+      } else {
+        active.mouthAnchor.getWorldPosition(outL);
+        outR.copy(outL);
+        outL.y += 0.28;
+        outR.y += 0.28;
+        outL.x += 0.16;
+        outR.x -= 0.16;
+      }
+    },
     getMouthWorldTransform(outPos, outDir, ignition) {
       active.mouthAnchor.updateWorldMatrix(true, false);
       active.mouthAnchor.getWorldPosition(outPos);
@@ -1832,6 +1914,21 @@ export async function createDragonRig(scene) {
         tmpMouthLocal.applyEuler(glbHeadEuler).add(glbNeckPivot);
         active.mouthAnchor.position.copy(tmpMouthLocal);
         active.mouthAnchor.rotation.copy(glbHeadEuler);
+        if (active.nostrilL && active.nostrilR) {
+          tmpNostrilLocal.copy(glbNostrilLRel).applyEuler(glbHeadEuler).add(glbNeckPivot);
+          active.nostrilL.position.copy(tmpNostrilLocal);
+          tmpNostrilLocal.copy(glbNostrilRRel).applyEuler(glbHeadEuler).add(glbNeckPivot);
+          active.nostrilR.position.copy(tmpNostrilLocal);
+        }
+        if (active.throatCoreMat) {
+          const glowFlick = 0.85 + 0.15 * Math.sin(time * 18.0);
+          active.throatCoreMat.opacity = (0.28 + roar * 0.62) * glowFlick;
+          active.throatCoreMat.color.setRGB(
+            0.95 + roar * 1.15,
+            0.22 + roar * 0.56,
+            0.02 + roar * 0.16
+          );
+        }
         // Subtle whole-body stance shift & roar lean (feet remain solidly locked on the obsidian summit!)
         rigRoot.rotation.y = THREE.MathUtils.lerp(rigRoot.rotation.y, -0.52 + current.headYaw * 0.08, Math.min(1, dt * 5.0));
         rigRoot.rotation.x = THREE.MathUtils.lerp(rigRoot.rotation.x, roar * 0.03, Math.min(1, dt * 5.0));

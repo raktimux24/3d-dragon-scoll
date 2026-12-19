@@ -891,6 +891,101 @@ input[type='range'].ember-slider::-webkit-slider-thumb {
   width: 100%;
 }
 
+/* ---------- Loading Screen ---------- */
+.loading-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(ellipse 70% 60% at 50% 48%, #16100e 0%, #070709 78%);
+  transition: opacity 0.55s ease, visibility 0.55s ease;
+}
+
+.loading-screen.is-done {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.loading-inner {
+  width: min(340px, calc(100vw - 48px));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.loading-brand {
+  font-family: var(--font-display);
+  font-size: 18px;
+  letter-spacing: 0.22em;
+  text-align: center;
+  color: var(--text-ivory);
+  text-shadow: 0 0 18px rgba(255, 134, 42, 0.45);
+}
+
+.loading-bar-track {
+  width: 100%;
+  height: 2px;
+  background: rgba(255, 200, 140, 0.14);
+  overflow: hidden;
+}
+
+.loading-bar-fill {
+  width: 6%;
+  height: 100%;
+  background: linear-gradient(90deg, #ff5d14, #ffd07a);
+  box-shadow: 0 0 12px rgba(255, 132, 34, 0.9);
+  transition: width 0.22s ease;
+}
+
+.loading-meta {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+/* ---------- Sound Volume Cluster & Quality Presets ---------- */
+.sound-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.volume-wrap {
+  display: none;
+  align-items: center;
+  padding: 0 8px;
+  height: 33px;
+  background: rgba(16, 13, 14, 0.72);
+  border: 1px solid rgba(245, 148, 66, 0.42);
+  pointer-events: auto;
+}
+
+.volume-wrap.is-visible {
+  display: inline-flex;
+}
+
+input[type='range'].ember-slider--compact {
+  width: 64px;
+}
+
+.preset-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.preset-btn {
+  flex: 1;
+  padding: 6px 8px;
+  font-size: 10px;
+}
+
 /* ---------- Responsive Tweaks ---------- */
 @media (max-width: 1180px) {
   .top-nav {
@@ -922,30 +1017,62 @@ input[type='range'].ember-slider::-webkit-slider-thumb {
 
 @media (max-width: 680px) {
   .top-nav {
-    padding: 14px 18px;
+    padding: 12px 14px;
+    gap: 8px;
   }
   .brand-text {
-    font-size: 13px;
+    font-size: 12.5px;
+    letter-spacing: 0.1em;
   }
-  .nav-actions .hud-btn:first-child {
+  #btn-enter-3d {
+    display: none;
+  }
+  .volume-wrap.is-visible {
     display: none;
   }
   .hero-content {
-    margin: auto 20px 104px;
+    margin: auto 18px 86px;
     max-width: none;
     padding-bottom: 0;
   }
+  .hero-title {
+    font-size: clamp(32px, 10vw, 44px);
+    margin-bottom: 10px;
+  }
+  .hero-subtitle {
+    font-size: 15px;
+  }
+  .hero-helper {
+    font-size: 12.5px;
+    margin-bottom: 16px;
+  }
   .bottom-hud {
-    padding: 0 16px 12px;
+    padding: 0 14px 10px;
+  }
+  .scroll-ring {
+    width: 64px;
+    height: 64px;
   }
   .gauge-label {
+    display: none;
+  }
+  .orbit-bar {
+    bottom: 66px;
+    padding: 8px 10px;
+  }
+  .orbit-controls-row {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+  }
+  .orbit-hint {
     display: none;
   }
   .telemetry-strip {
     flex-direction: column;
     align-items: flex-start;
-    gap: 4px;
-    font-size: 9px;
+    gap: 3px;
+    font-size: 8.5px;
   }
   .reticle-hud {
     display: none;
